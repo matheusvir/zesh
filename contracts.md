@@ -114,6 +114,20 @@ Ground truth for the 512-byte bound: the current kernel has no read/write implem
 
 `ARGV_STR_CAP` is a hard boundary: argv staging never writes the reserved word at `0x0C8` or any byte beyond it. A string longer than the 128-byte area is truncated with a NUL forced at `0x0C7`. An overlong token is truncated and its remainder is drained to the terminating LF in a bounded loop, matching the shell overlong-line rule in section 3.2.
 
+### 3.4 Negative error values (ids 6 and 7)
+
+These values apply only to `read` (6) and `write` (7). They do not redefine existing conventions: `fork` returns `-1` for no free PCB, `wait` returns `-1` when the process has no children, and the invalid-syscall path stores `-1`. The values were chosen in the #53 decision record; [`docs/int-console-io-contract.md`](docs/int-console-io-contract.md) §3.3 defers its error values to this table.
+
+| Error | Name | Meaning |
+|---|---|---|
+| `-1` | `EINVAL` | Generic invalid argument: misaligned buffer header or payload (section 3.2 rule 10), a length above `MAX_XFER = 512` (section 3.2 rule 2), or an invalid count word. |
+| `-2` | `EFAULT` | Invalid user address or unmapped buffer: the buffer header or payload is not in mapped user memory. |
+| `-3` | `ENOSPC` | Insufficient output-ring space: `write` only; the output ring has fewer free bytes than the requested length, nothing is copied (all-or-nothing, section 3.2 rule 3). |
+| `-4` | — | Reserved: console-not-attached. Held for a future decision that chooses a return value over blocking; no current syscall returns it. |
+| `-5` | — | Reserved: internal transport error. |
+
+`read` returns `0` only at EOF and a positive count otherwise (section 3.2 rules 4 through 6); `write` returns the length on success and a negative value on failure, never a short count (section 3.2 rule 3).
+
 ## 4. Argv transport
 
 ### 4.1 Fixed in-image window
@@ -335,7 +349,7 @@ All public labels use the internal call convention from section 1.2. `stub_exec`
 | `stub_exec` (host-load exec path) | W7 = Front-2-issued opaque ImageID | Never returns | Not provided by the fake layer | `OR W8, W7, W7`; `SYSCALL #5` (Front 2 `exec`); never returns; no dynamic argv; call-site-visible |
 | `stub_readfile` | W7 = path pointer; W6 = destination; W5 = maximum bytes | W9 = bytes copied (truncated to W5), or negative if not found | Resolve the name against an embedded name-to-blob table; copy whole file; truncate to W5 | Front 2 filesystem read (F2-CR-1); id 8 is not an agreed Front 2 ABI |
 
-The real `stub_read` and `stub_write` spill the W8 link to a 4-byte stack slot before they overwrite W8 with the syscall argument, reload it after the trap, and return with `JMPR W8`. A register-only save is non-conforming. The stack slot lives in the frozen stack region (`0x7800..0x7FFB`); push pre-decrements `SP`, whose initial value is `SP_INIT = 0x7FFC`, materialized by the entry wrapper with `MV SP, #0x7FFC` because the kernel starts the user SP at `0xC0000000`. This is required because `SYSCALL` saves and restores the W8 value at the trap, which is the syscall argument, not the stub's return link (section 1.1). Fake stubs leave W8 untouched and return with `JMPR W8`.
+The real `stub_read` and `stub_write` spill the W8 link to a 4-byte stack slot before they overwrite W8 with the syscall argument, reload it after the trap, and return with `JMPR W8`. A register-only save is non-conforming. The stack slot lives in the frozen stack region (`0x7800..0x7FFB`); push pre-decrements `SP`, whose initial value is `SP_INIT = 0x7FFC`, materialized by the entry wrapper with `MV SP, #0x7FFC` because the kernel starts the user SP at `0xC0000000`. This is required because `SYSCALL` saves and restores the W8 value at the trap, which is the syscall argument, not the stub's return link (section 1.1). Fake stubs leave W8 untouched and return with `JMPR W8`. The ABI gives no `W0–W7` preservation guarantee (section 1.1), so a register-only save is non-conforming; the spill rule above is the frozen link-preservation choice of #53.
 
 ### 7.2 Swap rule
 
