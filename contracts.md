@@ -90,7 +90,7 @@ Rules:
 3. `write` is all-or-nothing for lengths up to 512 bytes. It returns the length on success and a negative value on failure; it never partially writes a short count. A length of 0 returns 0 and copies nothing.
 4. `read` is a byte-stream read. It copies at most `min(capacity, pending)` bytes into `+4`, stores that count at `+0`, and returns it. It stops after the first LF is consumed; the LF is included, and a single read never returns more than one line. It does not append a NUL terminator; the caller terminates strings.
 5. An empty line is delivered as a 1-byte LF and returns 1, never 0.
-6. `read` returns 0 only at EOF, which means the ring is empty and the EOF flag is set. Pending bytes are always delivered before EOF.
+6. `read` returns 0 only at EOF, which means the ring is empty and the EOF flag is set; the zero-capacity call (rule 9) is the one non-EOF case that returns 0. Pending bytes are always delivered before EOF.
 7. An overlong line is retained as a remainder and delivered through deterministic chunking; bytes are never silently discarded. A caller that wants a whole line loops until it observes the LF.
 8. The shell-level overlong-line rule is: truncate at the buffer boundary and drain the remainder to the terminating LF in a bounded loop.
 9. A capacity of 0 returns 0, writes 0 to `+0`, and consumes nothing. It MUST NOT be interpreted as EOF.
@@ -126,7 +126,7 @@ These values apply only to `read` (6) and `write` (7). They do not redefine exis
 | `-4` | — | Reserved: console-not-attached. Held for a future decision that chooses a return value over blocking; no current syscall returns it. |
 | `-5` | — | Reserved: internal transport error. |
 
-`read` returns `0` only at EOF and a positive count otherwise (section 3.2 rules 4 through 6); `write` returns the length on success and a negative value on failure, never a short count (section 3.2 rule 3).
+`read` returns a positive count on success, `0` only at EOF — the zero-capacity call returns `0` without consuming and is not EOF (section 3.2 rule 9) — and a negative value from the table above on failure; `write` returns the length on success and a negative value on failure, never a short count (section 3.2 rule 3).
 
 ## 4. Argv transport
 
