@@ -311,7 +311,7 @@ The `false` utility keeps Unix semantics and exits with 1. Because 1 is also the
 3. Confirm the saved PC is one word past the `SYSCALL #2` instruction.
 4. Confirm the fault handler was not taken. PC 4036 is reached only through the `exit` path; the fault path jumps directly to `kill`.
 
-For a positive wait-collection proof, use a child that exits with 7. The parent waits, adds 10, and exits with 17. Status 17 cannot be confused with a fault, a kill, or a pass base code.
+For a positive wait-collection proof, use a child that exits with 11. The parent waits, adds 10, and exits with 21. Both statuses are permitted test codes; status 21 cannot be confused with a fault, a kill, or a pass base code.
 
 ### 6.2 Wait touch idiom
 
