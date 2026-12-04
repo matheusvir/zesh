@@ -2,9 +2,13 @@ name: Discord weekly report reminder
 
 on:
   schedule:
-    # 20:00 America/Sao_Paulo (UTC-3, no daylight saving time).
-    - cron: '0 23 * * 1'
-    - cron: '0 23 * * 2'
+    # Each reminder is tried at 20:00, 21:00 and 22:00 America/Sao_Paulo (UTC-3, no daylight saving time).
+    # Scheduled runs can be delayed by hours. The script sends only inside that window and only once per day,
+    # so a late attempt never sends after the deadline and a retry never duplicates a message.
+    - cron: '0 23 * * 1'   # Monday 20:00
+    - cron: '0 0,1 * * 2'  # Monday 21:00 and 22:00
+    - cron: '0 23 * * 2'   # Tuesday 20:00
+    - cron: '0 0,1 * * 3'  # Tuesday 21:00 and 22:00
   workflow_dispatch:
     inputs:
       day:
@@ -16,6 +20,11 @@ on:
 
 permissions: {}
 
+# Runs wait for each other, so two attempts cannot read the state at the same time.
+concurrency:
+  group: zesh-weekly-reminder
+  cancel-in-progress: false
+
 jobs:
   remind:
     # Install only in zesh.
@@ -26,8 +35,16 @@ jobs:
       DISCORD_DEV_ROLE_ID: ${{ vars.DISCORD_DEV_ROLE_ID }}
       EVENT_NAME: ${{ github.event_name }}
       TEST_DAY: ${{ inputs.day }}
-      SCHEDULE: ${{ github.event.schedule }}
     steps:
+      # Sent-day markers live in ~/.cache/zesh-reminder. Each run restores the newest saved copy and saves its own.
+      - name: Restore reminder state
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/zesh-reminder
+          key: zesh-reminder-${{ github.run_id }}
+          restore-keys: |
+            zesh-reminder-
+
       - name: Send weekly report reminder
         run: |
           python3 <<'PY'
@@ -41,6 +58,9 @@ jobs:
 
           DEFAULT_ROLE_ID = "1550294401618808902"
           USER_AGENT = "zesh-discord-notifications"
+          # Weekday in America/Sao_Paulo. The Tuesday reminder says "today", so it must not go out after 22:59.
+          SLOT_DAYS = {0: "monday", 1: "tuesday"}
+          SLOT_HOURS = (20, 21, 22)
           MESSAGES = {
               "monday": "📝 <@&{role}> Lembrete: enviem o report das atividades da semana. O prazo é **terça às 23h59**.",
               "tuesday": "⏰ <@&{role}> Último lembrete: o report semanal vence **hoje às 23h59**. Quem ainda não enviou, envie agora.",
@@ -54,12 +74,18 @@ jobs:
                   zone = datetime.timezone(datetime.timedelta(hours=-3))
               return datetime.datetime.now(zone)
 
+          def state_dir():
+              return os.environ.get("REMINDER_STATE_DIR", "").strip() or os.path.expanduser("~/.cache/zesh-reminder")
+
+          def sent_marker(now):
+              year, week, _ = now.isocalendar()
+              return os.path.join(state_dir(), f"{year}-W{week:02d}-{SLOT_DAYS[now.weekday()]}.sent")
+
           def build_message(event_name, test_day, now, role_id):
               if event_name == "schedule":
-                  # Pick the text by the cron that fired, so a delayed run keeps its own text.
-                  day = {"0 23 * * 1": "monday", "0 23 * * 2": "tuesday"}.get(os.environ.get("SCHEDULE", "").strip())
-                  day = day or {0: "monday", 1: "tuesday"}.get(now.weekday())
-                  if not day:
+                  day = SLOT_DAYS.get(now.weekday())
+                  if day is None or now.hour not in SLOT_HOURS:
+                      # A late run is dropped here, so it can never send after the window.
                       return None
                   return MESSAGES[day].format(role=role_id), [role_id]
               if event_name == "workflow_dispatch":
@@ -93,17 +119,37 @@ jobs:
               if not re.fullmatch(r"[0-9]{17,20}", role_id):
                   print("DISCORD_DEV_ROLE_ID must have 17 to 20 digits; message not sent.", file=sys.stderr)
                   sys.exit(1)
+              # The cache step saves this directory even when nothing was sent, so it must exist.
+              os.makedirs(state_dir(), exist_ok=True)
+              event = os.environ.get("EVENT_NAME", "")
+              now = local_now()
               try:
-                  message = build_message(os.environ.get("EVENT_NAME", ""), os.environ.get("TEST_DAY", ""), local_now(), role_id)
+                  message = build_message(event, os.environ.get("TEST_DAY", ""), now, role_id)
               except ValueError:
                   print("The day input must be monday or tuesday; message not sent.", file=sys.stderr)
                   sys.exit(1)
               if message is None:
-                  print("No reminder for this event or day.")
+                  print("No reminder for this event, day or time window.")
                   return
+              marker = None
+              if event == "schedule":
+                  marker = sent_marker(now)
+                  if os.path.exists(marker):
+                      print("Reminder already sent for this day; nothing to do.")
+                      return
               if not post(*message):
                   sys.exit(1)
+              if marker:
+                  open(marker, "w", encoding="utf-8").close()
+                  print("Reminder sent.")
 
           if __name__ == "__main__":
               main()
           PY
+
+      - name: Save reminder state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/zesh-reminder
+          key: zesh-reminder-${{ github.run_id }}
