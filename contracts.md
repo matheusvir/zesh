@@ -19,7 +19,7 @@ This document is normative for Front 3 code. It does not redefine Front 1 or Fro
 
 Ground truth: the `SYSCALL` operation stores the instruction immediate in W9 (`machine/zepa.go`, `func (m *Machine) syscall`), the exception path saves W8 and W9 into the PCB (`kernel.asm:186-189`), and `syscall_int` dispatches on W9 (`kernel.asm:747-771`). Returning through `schedule` restores the saved registers.
 
-The current kernel also saves and restores W0 through W7 around a syscall. Front 3 code SHALL NOT rely on that as an ABI guarantee. Only W9 carries a defined return value; W8 and W9 are never live across a call.
+The current kernel also saves and restores W0 through W7 around a syscall, but the ABI gives no `W0–W7` preservation guarantee: they are caller-saved, and Front 3 code SHALL NOT rely on their survival across a syscall. Only W9 carries a defined return value; W8 and W9 are never live across a call.
 
 ### 1.2 Internal call convention
 
@@ -116,7 +116,7 @@ Ground truth for the 512-byte bound: the current kernel has no read/write implem
 
 ### 3.4 Negative error values (ids 6 and 7)
 
-These values apply only to `read` (6) and `write` (7). They do not redefine existing conventions: `fork` returns `-1` for no free PCB, `wait` returns `-1` when the process has no children, and the invalid-syscall path stores `-1`. The values were chosen in the #53 decision record; [`docs/int-console-io-contract.md`](docs/int-console-io-contract.md) §3.3 defers its error values to this table.
+These values apply only to `read` (6) and `write` (7). They do not redefine existing conventions: `fork` returns `-1` for no free PCB, `wait` returns `-1` when the process has no children, and the invalid-syscall path stores `-1`. The values were chosen in the #53 decision record and are defined in this section.
 
 | Error | Name | Meaning |
 |---|---|---|
