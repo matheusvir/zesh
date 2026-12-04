@@ -1,0 +1,43 @@
+name: Discord deadline alerts
+
+on:
+  schedule:
+    # Every day at 09:00 America/Sao_Paulo (UTC-3, no daylight saving time).
+    # Posts only when something is due; on Mondays the script also posts each front's weekly summary.
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the messages instead of posting them
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: zesh-deadline-alerts
+  cancel-in-progress: false
+
+jobs:
+  alerts:
+    # Install only in zesh: the board and the issues live there.
+    if: github.repository == 'matheusvir/zesh'
+    runs-on: ubuntu-latest
+    env:
+      # Read-only classic token with read:project. The board is user-owned, so GITHUB_TOKEN cannot read it.
+      GH_TOKEN: ${{ secrets.PROJECT_READ_TOKEN }}
+      DISCORD_ALERTS_WEBHOOK_URL: ${{ secrets.DISCORD_ALERTS_WEBHOOK_URL }}
+      DISCORD_FRONT_1_WEBHOOK_URL: ${{ secrets.DISCORD_FRONT_1_WEBHOOK_URL }}
+      DISCORD_FRONT_2_WEBHOOK_URL: ${{ secrets.DISCORD_FRONT_2_WEBHOOK_URL }}
+      DISCORD_FRONT_3_WEBHOOK_URL: ${{ secrets.DISCORD_FRONT_3_WEBHOOK_URL }}
+      DISCORD_USER_MAP: ${{ vars.DISCORD_USER_MAP }}
+      DISCORD_FRONT_LEADS: ${{ vars.DISCORD_FRONT_LEADS }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && '1' || '' }}
+    steps:
+      - name: Check out the script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Post front deadline alerts
+        run: python3 .github/scripts/deadline_alerts.py
