@@ -13,10 +13,10 @@ TUI commands from zepa-machine/:
   Breakpoint reached at pc=300 after 1613892 instructions
   Cycles used: 2170970
   cmd> input ../build/itoa_test.asm
-  input sent (3184 bytes)
+  input sent (3228 bytes)
   cmd> b 4036
-  Breakpoint reached at pc=4036 after 219279 instructions
-  Cycles used: 299583
+  Breakpoint reached at pc=4036 after 219301 instructions
+  Cycles used: 299638
 
 Observed PCB at the exit breakpoint:
   PID 0; W8 = 10; W9 = 10; saved PC/EPC = 2948 (0x0B84).

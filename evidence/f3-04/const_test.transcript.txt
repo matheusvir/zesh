@@ -13,10 +13,10 @@ TUI commands from zepa-machine/:
   Breakpoint reached at pc=300 after 1613892 instructions
   Cycles used: 2170970
   cmd> input ../build/const_test.asm
-  input sent (1644 bytes)
+  input sent (1688 bytes)
   cmd> b 4036
-  Breakpoint reached at pc=4036 after 216246 instructions
-  Cycles used: 293523
+  Breakpoint reached at pc=4036 after 216268 instructions
+  Cycles used: 293578
 
 Observed PCB at the exit breakpoint:
   PID 0; W8 = 10; W9 = 10; saved PC/EPC = 1416 (0x0588).
