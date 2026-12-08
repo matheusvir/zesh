@@ -2,14 +2,15 @@
 """Front deadline alerts for matheusvir/zesh.
 
 Reads the "zesh: tasks MVP" board (project 6) and posts, per front:
-- assignees, when the Implementation due date is today or past (To Do / In Progress);
-- reviewers, when the Review due date is today or past (Review);
-- the front lead, when an item is 3 or more days late;
-- on Mondays, a summary of the front's active tasks.
+- Vencidas: assignees (Implementation) or reviewers (Review) whose due date is today or past,
+  with the front lead marked when an item is 3 or more days late;
+- Fim da sprint: open tasks of a sprint, 3 days before its end and on its last day;
+- Segunda-feira only: this week's tasks grouped by owner, and the count of later tasks per sprint.
 
-Messages go to DISCORD_FRONT_<n>_WEBHOOK_URL. A front without its webhook, and
-items without a front label, go to DISCORD_ALERTS_WEBHOOK_URL. A day with nothing
-to say posts nothing. DRY_RUN=1 prints the messages without posting them.
+Sprint end dates come from the sprint labels' descriptions; open pull requests are matched to
+issues by the [F1-05]-style tag in their titles. Messages go to DISCORD_FRONT_<n>_WEBHOOK_URL,
+falling back to DISCORD_ALERTS_WEBHOOK_URL. Long messages are split under Discord's limit.
+DRY_RUN=1 prints the messages without posting them.
 """
 import datetime
 import json
@@ -22,11 +23,21 @@ import urllib.request
 
 OWNER = "matheusvir"
 PROJECT_NUMBER = "6"
+MAIN_REPO = "zesh"
+FORK_REPO = "zepa-machine"
 USER_AGENT = "zesh-discord-notifications"
 FRONTS = ("front-1", "front-2", "front-3")
 ACTIVE_IMPLEMENTATION = ("To Do", "In Progress")
 ACTIVE_REVIEW = ("Review",)
+ACTIVE_STATUSES = ACTIVE_IMPLEMENTATION + ACTIVE_REVIEW
 LEAD_LATE_DAYS = 3
+SPRINT_WARNING_DAYS = (3, 0)
+MESSAGE_LIMIT = 1800  # Discord rejects content over 2000 characters.
+TITLE_LIMIT = 70
+
+SPRINT_LABEL = re.compile(r"^sprint: (\d+)$")
+TAG = re.compile(r"\[([A-Z0-9]+-\d+)\]")
+DUE_IN_DESCRIPTION = re.compile(r"due (\d{2}/\d{2}/\d{4})")
 
 
 def today_local():
@@ -52,10 +63,33 @@ def front_of(labels):
     return found[0] if len(found) == 1 else None
 
 
+def sprint_of(labels):
+    found = [m.group(1) for label in labels or [] if (m := SPRINT_LABEL.match(label))]
+    return f"Sprint {found[0]}" if len(found) == 1 else None
+
+
+def tag_of(title):
+    match = TAG.search(title or "")
+    return match.group(1) if match else None
+
+
+def short(title):
+    title = re.sub(r"^\[[A-Z0-9]+-\d+\]\s*", "", title or "")
+    return title if len(title) <= TITLE_LIMIT else title[: TITLE_LIMIT - 1] + "…"
+
+
 def reviewer_of(body):
     """First @login in the Planning table's Reviewer row, or None."""
     match = re.search(r"^\|\s*Reviewer\s*\|[^\n]*?@([A-Za-z0-9-]+)", body or "", re.M | re.I)
     return match.group(1) if match else None
+
+
+def owners_of(item):
+    """Who must act on an item in its current stage: assignees, or the reviewer in Review."""
+    if item.get("status") in ACTIVE_REVIEW:
+        reviewer = reviewer_of((item.get("content") or {}).get("body"))
+        return [reviewer] if reviewer else []
+    return list(item.get("assignees") or [])
 
 
 def due_rows(items, today):
@@ -68,24 +102,23 @@ def due_rows(items, today):
         status = item.get("status")
         if status in ACTIVE_IMPLEMENTATION:
             stage, due = "Implementation", parse_date(item.get("impl due"))
-            people = list(item.get("assignees") or [])
         elif status in ACTIVE_REVIEW:
             stage, due = "Review", parse_date(item.get("review due"))
-            reviewer = reviewer_of(content.get("body"))
-            people = [reviewer] if reviewer else []
         else:
             continue
         if due is None:
             continue
         rows.append({
             "front": front_of(item.get("labels")),
+            "sprint": sprint_of(item.get("labels")),
             "stage": stage,
             "number": content.get("number"),
             "title": item.get("title") or content.get("title") or "",
+            "tag": tag_of(item.get("title") or content.get("title")),
             "status": status,
             "due": due,
             "days_late": (today - due).days,
-            "people": people,
+            "people": owners_of(item),
         })
     return rows
 
@@ -95,52 +128,143 @@ def mention(login, user_map):
     return f"<@{user_id}>" if user_id else f"@{login}"
 
 
+def mention_ids(logins, user_map):
+    return {user_map[p.casefold()] for p in logins if p.casefold() in user_map}
+
+
 def mentions(logins, user_map):
     return ", ".join(mention(login, user_map) for login in logins) or "(sem responsável)"
 
 
-def line(row, who, user_map):
-    return f"- #{row['number']} {row['title']} — {who} (prazo {row['due'].strftime('%d/%m/%Y')})"
+def pr_suffix(tag, prs):
+    refs = prs.get(tag) if tag else None
+    return f" · PR {', '.join(refs)}" if refs else ""
 
 
-def front_message(front, rows, lead, user_map, monday):
-    """Returns (text, user_ids) for one front, or (None, []) when there is nothing to say."""
-    sections = []
-    implementation = [r for r in rows if r["stage"] == "Implementation" and r["days_late"] >= 0]
-    review = [r for r in rows if r["stage"] == "Review" and r["days_late"] >= 0]
-    late = [r for r in rows if r["days_late"] >= LEAD_LATE_DAYS]
-    if implementation:
-        sections.append("**Implementação vencida ou vencendo hoje:**\n" + "\n".join(
-            line(r, mentions(r["people"], user_map), user_map) for r in implementation))
-    if review:
-        sections.append("**Revisão vencida ou vencendo hoje:**\n" + "\n".join(
-            line(r, mentions(r["people"], user_map), user_map) for r in review))
-    if late:
-        who = mention(lead, user_map) if lead else "não configurado"
-        sections.append(f"**Atraso de {LEAD_LATE_DAYS} dias ou mais (líder: {who}):**\n" + "\n".join(
-            line(r, f"{r['stage'].lower()} com {mentions(r['people'], user_map)}", user_map) for r in late))
-    if monday and rows:
-        sections.append("**Resumo da semana:**\n" + "\n".join(
-            f"- #{r['number']} {r['title']} — {r['status']}, prazo {r['due'].strftime('%d/%m/%Y')}" for r in rows))
-    if not sections:
-        return None, []
-    ids = sorted({uid for uid in (user_map.get(p.casefold()) for r in rows for p in r["people"]) if uid} |
-                 ({user_map[lead.casefold()]} if lead and lead.casefold() in user_map else set()))
+def overdue_line(row, prs, lead, user_map):
+    days = row["days_late"]
+    when = "vence hoje" if days == 0 else f"{days} dia{'s' if days != 1 else ''} de atraso"
+    stage = " (revisão)" if row["stage"] == "Review" else ""
+    text = (f"• #{row['number']} {short(row['title'])} — {mentions(row['people'], user_map)}{stage}"
+            f" · prazo {row['due']:%d/%m}, {when}{pr_suffix(row['tag'], prs)}")
+    ids = mention_ids(row["people"], user_map)
+    if row["days_late"] >= LEAD_LATE_DAYS:
+        if lead:
+            text += f" ⚠️ líder {mention(lead, user_map)}"
+            ids |= mention_ids([lead], user_map)
+        else:
+            text += " ⚠️ sem líder configurado"
+    return text, ids
+
+
+def pending_line(item, prs, user_map):
+    owners = owners_of(item)
+    content = item.get("content") or {}
+    text = (f"• #{content.get('number')} {short(item.get('title'))} — {item.get('status')} · "
+            f"{mentions(owners, user_map)}{pr_suffix(tag_of(item.get('title')), prs)}")
+    return text, mention_ids(owners, user_map)
+
+
+def sprint_ends_from(labels):
+    """Sprint name -> end date, read from the sprint labels' descriptions (e.g. 'Sprint 1, due 15/12/2026')."""
+    ends = {}
+    for label in labels:
+        match = SPRINT_LABEL.match(label.get("name", ""))
+        due = DUE_IN_DESCRIPTION.search(label.get("description") or "")
+        if match and due:
+            ends[f"Sprint {match.group(1)}"] = datetime.datetime.strptime(due.group(1), "%d/%m/%Y").date()
+    return ends
+
+
+def front_blocks(front, front_rows, front_items, today, lead, user_map, prs, monday, sprint_ends):
+    """Each block is a list of (text, user_ids) lines; a block is kept only when it has lines."""
+    blocks = []
+    overdue = sorted((r for r in front_rows if r["days_late"] >= 0), key=lambda r: (-r["days_late"], r["number"]))
+    if overdue:
+        blocks.append([("**Vencidas ou vencendo hoje**", set())] +
+                      [overdue_line(r, prs, lead, user_map) for r in overdue])
+    if front is not None:
+        for sprint, end in sprint_ends.items():
+            for days in SPRINT_WARNING_DAYS:
+                if today != end - datetime.timedelta(days=days):
+                    continue
+                pending = [i for i in front_items if sprint_of(i.get("labels")) == sprint and i.get("status") in ACTIVE_STATUSES]
+                if not pending:
+                    continue
+                if days == 0:
+                    heading = f"**⚠️ Último dia da {sprint}: {len(pending)} tarefa(s) ainda aberta(s)**"
+                else:
+                    heading = f"**⚠️ Fim da {sprint} em {days} dias ({end:%d/%m}): {len(pending)} tarefa(s) ainda aberta(s)**"
+                overdue_numbers = {r["number"] for r in overdue}
+                listed = [i for i in pending if (i.get("content") or {}).get("number") not in overdue_numbers]
+                lines = [(heading, set())] + [pending_line(i, prs, user_map) for i in listed]
+                if len(listed) < len(pending):
+                    lines.append(("(as demais já estão em Vencidas acima)", set()))
+                blocks.append(lines)
+    if monday:
+        week_start = today - datetime.timedelta(days=today.weekday())
+        week_end = week_start + datetime.timedelta(days=6)
+        this_week = [r for r in front_rows if r["days_late"] < 0 and r["due"] <= week_end]
+        by_person = {}
+        for row in sorted(this_week, key=lambda r: (r["due"], r["number"])):
+            for person in row["people"] or [None]:
+                by_person.setdefault(person, []).append(row)
+        if by_person:
+            lines = [("**Tarefas desta semana, por responsável**", set())]
+            for person in sorted(by_person, key=lambda p: (p is None, (p or "").casefold())):
+                who = mention(person, user_map) if person else "(sem responsável)"
+                tasks = "; ".join(
+                    f"#{r['number']} (prazo {r['due']:%d/%m}{', revisão' if r['stage'] == 'Review' else ''})"
+                    for r in by_person[person])
+                lines.append((f"• {who} — {tasks}", mention_ids([person], user_map) if person else set()))
+            blocks.append(lines)
+        later = [r for r in front_rows if r["due"] > week_end]
+        if later:
+            counts = {}
+            for row in later:
+                counts[row["sprint"] or "sem sprint"] = counts.get(row["sprint"] or "sem sprint", 0) + 1
+            summary = " · ".join(f"{name}: {count}" for name, count in sorted(counts.items()))
+            blocks.append([("**Próximas tarefas**", set()), (f"• {summary}", set())])
+    return blocks
+
+
+def pack(front, today, blocks):
+    """Greedy split of the blocks into messages under MESSAGE_LIMIT, each with its own header."""
     label = front or "sem frente"
-    return f"📅 **Prazos — {label}**\n" + "\n\n".join(sections), ids
+    header = f"📅 Prazos — {label} · {today:%d/%m}"
+    messages, current, ids, size, part = [], [header], set(), len(header), 1
+    def flush():
+        messages.append((front, "\n".join(current), sorted(ids)))
+    for block in blocks:
+        lines = block + [("", set())]
+        for text, line_ids in lines:
+            if size + len(text) + 1 > MESSAGE_LIMIT and len(current) > 1:
+                flush()
+                part += 1
+                current = [f"{header} (parte {part})"]
+                ids, size = set(), len(current[0])
+            current.append(text)
+            ids |= line_ids
+            size += len(text) + 1
+    while current and current[-1] == "":
+        current.pop()
+    if len(current) > 1 or messages == []:
+        flush()
+    return messages
 
 
-def build_messages(items, today, leads, user_map, monday):
+def build_messages(items, today, leads, user_map, monday, sprint_ends=None, prs=None):
     """Returns a list of (front, text, user_ids) to post."""
+    sprint_ends = sprint_ends or {}
+    prs = prs or {}
     rows = due_rows(items, today)
     messages = []
     for front in list(FRONTS) + [None]:
         front_rows = [r for r in rows if r["front"] == front]
-        if front is None and not front_rows:
-            continue
-        text, ids = front_message(front, front_rows, leads.get(front), user_map, monday)
-        if text:
-            messages.append((front, text, ids))
+        front_items = [i for i in items if front_of(i.get("labels")) == front]
+        blocks = front_blocks(front, front_rows, front_items, today, leads.get(front), user_map, prs, monday, sprint_ends)
+        if blocks:
+            messages.extend(pack(front, today, blocks))
     return messages
 
 
@@ -166,13 +290,14 @@ def post(url, text, user_ids):
     return False
 
 
-def load_board(token):
+def gh_stdout(args, token):
     env = {**os.environ, "GH_TOKEN": token}
+    return subprocess.run(["gh", *args], env=env, check=True, capture_output=True, text=True).stdout
+
+
+def load_board(token):
     try:
-        output = subprocess.run(
-            ["gh", "project", "item-list", PROJECT_NUMBER, "--owner", OWNER, "--limit", "500", "--format", "json"],
-            env=env, check=True, capture_output=True, text=True,
-        ).stdout
+        output = gh_stdout(["project", "item-list", PROJECT_NUMBER, "--owner", OWNER, "--limit", "500", "--format", "json"], token)
     except subprocess.CalledProcessError as error:
         # gh's stderr can echo request details; report only the exit code.
         raise SystemExit(f"Could not read the project board (gh exit {error.returncode}); nothing sent.")
@@ -180,6 +305,32 @@ def load_board(token):
     if len(items) >= 500:
         print("Warning: the board has 500 or more items; some may be missing.", file=sys.stderr)
     return items
+
+
+def load_sprint_ends(token):
+    try:
+        output = gh_stdout(["label", "list", "-R", f"{OWNER}/{MAIN_REPO}", "--limit", "100", "--json", "name,description"], token)
+    except (subprocess.CalledProcessError, OSError) as error:
+        print(f"Could not read sprint labels (gh exit {error.returncode}); sprint alerts skipped.", file=sys.stderr)
+        return {}
+    return sprint_ends_from(json.loads(output))
+
+
+def load_prs(token):
+    """Open PRs keyed by issue tag. Fork PRs are shown with their repository, since their numbers differ."""
+    prs = {}
+    for repo in (MAIN_REPO, FORK_REPO):
+        try:
+            output = gh_stdout(["pr", "list", "-R", f"{OWNER}/{repo}", "--state", "open", "--limit", "200", "--json", "number,title"], token)
+        except (subprocess.CalledProcessError, OSError) as error:
+            print(f"Could not read pull requests of {repo} (gh exit {error.returncode}); PR links skipped.", file=sys.stderr)
+            continue
+        for pr in json.loads(output):
+            tag = tag_of(pr.get("title"))
+            if tag:
+                ref = f"#{pr['number']}" if repo == MAIN_REPO else f"{FORK_REPO} #{pr['number']}"
+                prs.setdefault(tag, []).append(ref)
+    return prs
 
 
 def parse_map(name):
@@ -201,7 +352,8 @@ def main():
     user_map = parse_map("DISCORD_USER_MAP")
     leads = parse_map("DISCORD_FRONT_LEADS")
     items = load_board(token)
-    messages = build_messages(items, today, leads, user_map, monday=today.weekday() == 0)
+    messages = build_messages(items, today, leads, user_map, monday=today.weekday() == 0,
+                              sprint_ends=load_sprint_ends(token), prs=load_prs(token))
     if not messages:
         print("Nothing to alert today.")
         return
