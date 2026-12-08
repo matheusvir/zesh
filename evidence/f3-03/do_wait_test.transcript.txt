@@ -4,9 +4,14 @@ Record of one TUI run; observed lines are copied from the TUI panes.
 Source: rt/do_wait_test.asm + rt/rt.asm
 Image: build/do_wait_test.asm  (tools/rt_link.sh rt/do_wait_test.asm -> build/do_wait_test.asm)
 Machine: zepa-machine @ e8fd798 (`git -C zepa-machine rev-parse HEAD`),
-  binary built with `go build -tags kernel .` (go1.23.1), started as
+  binary built with `go build -tags kernel .` (go1.26.11), started as
   `<binary> 2GB 128` from the zepa-machine directory, fresh tmux session.
 Harness: legacy TUI (the headless runner of contracts.md 9.6 is F3-15).
+
+A first session crashed after `input` with the known TUI race
+`concurrent map read and map write` (same race recorded for `strcmp_test`
+in evidence/f3-03/README.md); it was discarded and this record is a fresh
+session throughout.
 
 Commands (entered in order at the `cmd>` prompt):
   b 300
@@ -15,18 +20,21 @@ Commands (entered in order at the `cmd>` prompt):
   b 4036
 
 Observed (pane lines):
-  Breakpoint reached at pc=300 after 1613892 instructions   (boot complete)
+  Breakpoint reached at pc=300 after 1613892 instructions, 2170970 cycles   (boot complete)
   input sent (332 bytes)
-  Breakpoint reached at pc=4036 after 11232781 instructions   (first exit: child)
-    Process table: PID 1, parent 0, flags M..R, saved W9 = 7, saved PC = 124,
+  Breakpoint reached at pc=4036 after 11232781 instructions, 15250364 cycles   (first exit: child)
+    Process table: PID 1, parent 0, flags M..R, saved W9 = 11, saved PC = 124,
     saved SP = 32764 (0x7FFC); PID 0 listed with flags M..Y (ready)
-  Breakpoint reached at pc=4036 after 220811 instructions   (second exit: parent)
-    Process table: PID 0, flags M..R, saved W9 = 17, saved PC = 116,
+    Registers pane pc = 0xC0000FC4 (high address); epc = 124
+  Breakpoint reached at pc=4036 after 220811 instructions, 298302 cycles   (second exit: parent)
+    Process table: PID 0, flags M..R, saved W9 = 21, saved PC = 116,
     saved SP = 32764 (0x7FFC)
+    Registers pane pc = 0xC0000FC4 (high address); epc = 116
   Both post-exit stops fired at the high address 0xC0000FC4 (Registers pane pc).
 
 Skipped checks: none. Breakpoints only, no `play` (contracts.md 9.4).
 
-Conclusion: the child exits 7 and the parent exits 17 = child status + 10
+Conclusion: the child exits 11 and the parent exits 21 = child status + 10
   (contracts.md 6.1): rt_do_wait returned the forked PID and the status from
-  0x7230, with SP balanced, and the parent did not fault. Mirror: output mirror not used (no stub_write in this test).
+  0x7230, with SP balanced, and the parent did not fault. Both statuses are
+  permitted test codes. Mirror: output mirror not used (no stub_write in this test).

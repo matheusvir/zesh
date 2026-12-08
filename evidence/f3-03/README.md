@@ -13,8 +13,8 @@ zepa-machine @ `e8fd798`, legacy TUI, each run in a fresh session.
 | `strlen_test` | 392 bytes | 215303 instructions | 0 | 10 | 192 |
 | `strcmp_test` | 576 bytes | 215543 instructions | 0 | 10 | 376 |
 | `memcpy_test` | 524 bytes | 215439 instructions | 0 | 10 | 324 |
-| `do_wait_test` (child) | 332 bytes | 11232781 instructions | 1 | 7 | 124 |
-| `do_wait_test` (parent) | | 220811 instructions | 0 | 17 | 116 |
+| `do_wait_test` (child) | 332 bytes | 11232781 instructions | 1 | 11 | 124 |
+| `do_wait_test` (parent) | | 220811 instructions | 0 | 21 | 116 |
 | `rt_header_test` | 380 bytes | 111003 instructions | 0 | 10 | 372 |
 | `rt_header_alone` | 216 bytes | not stepped | | | |
 

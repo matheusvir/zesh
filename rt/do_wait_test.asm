@@ -1,6 +1,6 @@
 ; rt/do_wait_test.asm - F3-03 (#15): rt_do_wait against real fork/wait/exit
 ; Link with rt/rt.asm: tools/rt_link.sh rt/do_wait_test.asm
-; Child: exit 7. Parent pass: exit 17 (child status + 10, contracts.md 6.1).
+; Child: exit 11. Parent pass: exit 21 (child status + 10, contracts.md 6.1).
 ; Parent fail: exit 60 (wrong PID or unbalanced SP) or 61 (fork failed).
 ;
 ; Run with breakpoints only, never `play`: fork scans every page-table entry
@@ -44,7 +44,7 @@ collected:
     SYSCALL #2
 
 child:
-    MV W8, #7
+    MV W8, #11
     SYSCALL #2
 
 fail:
