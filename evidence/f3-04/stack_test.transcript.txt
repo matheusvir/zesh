@@ -15,10 +15,10 @@ TUI commands from zepa-machine/:
   Breakpoint reached at pc=300 after 1613892 instructions
   Cycles used: 2170970
   cmd> input ../build/stack_test.asm
-  input sent (540 bytes)
+  input sent (584 bytes)
   cmd> b 4036
-  Breakpoint reached at pc=4036 after 215367 instructions
-  Cycles used: 291539
+  Breakpoint reached at pc=4036 after 215389 instructions
+  Cycles used: 291594
 
 Observed at the exit-handler breakpoint:
   Process table reported running_pid = 0 (PID 0).
