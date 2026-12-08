@@ -1,0 +1,37 @@
+F3-04 / rt_itoa acceptance run
+Date: 2026-12-08
+Machine: zepa-machine @ e8fd79859c5766c33664bf408f8a86982abdf126
+Revision check: `$ git -C zepa-machine rev-parse HEAD` -> e8fd79859c5766c33664bf408f8a86982abdf126
+Harness: legacy TUI (`go run -tags kernel . 2GB 128`), fresh session
+
+Build/link from the zesh root:
+  $ tools/rt_link.sh rt/itoa_test.asm
+  /home/joaopereira/projetoSO/zesh/build/itoa_test.asm
+
+TUI commands from zepa-machine/:
+  cmd> b 300
+  Breakpoint reached at pc=300 after 1613892 instructions
+  Cycles used: 2170970
+  cmd> input ../build/itoa_test.asm
+  input sent (3184 bytes)
+  cmd> b 4036
+  Breakpoint reached at pc=4036 after 219279 instructions
+  Cycles used: 299583
+
+Observed PCB at the exit breakpoint:
+  PID 0; W8 = 10; W9 = 10; saved PC/EPC = 2948 (0x0B84).
+  The test image's successful `SYSCALL #2` is instruction index 736;
+  the next instruction address is 2948, matching the saved PC.
+  Breakpoint address reached: 0xC0000FC4 (high kernel alias).
+  Fault: none; the kernel reached the exit breakpoint.
+
+In-guest assertions passed (exit 10) for all nine vectors:
+  0, 1, 42, 999, 1000, 65535, 2147483647, 2147483648, 4294967295.
+The test checks the complete strings, returned-pointer formula, NUL,
+preservation of W6, unchanged harness-provided SP, and the pre-string
+sentinel where that byte is inside the buffer.
+
+Mirror length: not measured. Mirror was not used because syscall 7 is not
+dispatched at this pin and the legacy TUI has no arbitrary raw-memory dump.
+The in-guest byte comparisons and exit status are primary; no mirror contents
+or memory dump are claimed.
