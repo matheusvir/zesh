@@ -1,0 +1,40 @@
+F3-04 / PC-relative call/return acceptance run
+Date: 2026-12-08
+Machine: zepa-machine @ e8fd79859c5766c33664bf408f8a86982abdf126
+Revision check: `$ git -C zepa-machine rev-parse HEAD` -> e8fd79859c5766c33664bf408f8a86982abdf126
+Harness: legacy TUI (`go run -tags kernel . 2GB 128`), fresh session
+
+Build/link from the zesh root:
+  $ tools/rt_link.sh rt/callret_test.asm
+  /home/joaopereira/projetoSO/zesh/build/callret_test.asm
+
+TUI commands from zepa-machine/:
+  cmd> b 300
+  Breakpoint reached at pc=300 after 1613892 instructions
+  Cycles used: 2170970
+  cmd> input ../build/callret_test.asm
+  input sent (788 bytes)
+  cmd> b 4036
+  Breakpoint reached at pc=4036 after 215590 instructions
+  Cycles used: 291981
+
+Observed PCB at the exit breakpoint:
+  PID 0; W8 = 10; W9 = 10; saved PC/EPC = 516 (0x0204).
+  The successful `SYSCALL #2` is instruction index 128; the next
+  instruction address is 516, matching the saved PC.
+  Breakpoint address reached: 0xC0000FC4 (high kernel alias).
+  Fault: none; the kernel reached the exit breakpoint.
+
+In-guest assertions passed (exit 10):
+  - Forward call from a nonzero image position: W7=5 -> W9=47.
+  - Backward call to the earlier leaf: W7=8 -> W9=50.
+  - Two consecutive calls to the same leaf: W7=100 -> W9=142,
+    then W7=1 -> W9=43.
+  - `rt_strlen("abc")` -> W9=3.
+  - Padding between the call-site JUMP and return label; the test checks
+    W8 equals the return-label address and W9=43 after resumption.
+
+Mirror length: not measured. Mirror was not used because syscall 7 is not
+dispatched at this pin and the legacy TUI has no arbitrary raw-memory dump.
+The in-guest checks and exit status are primary; no mirror contents or
+memory dump are claimed.
