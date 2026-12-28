@@ -203,3 +203,96 @@ func TestComposeStandalone(t *testing.T) {
 		t.Fatalf("standalone source missing expected wrapper or trampoline")
 	}
 }
+
+func TestComposeExactFitRT(t *testing.T) {
+	header := readRepoFile(t, "rt/rt_header.asm")
+	var rtSlot Slot
+	for _, s := range DefaultSlots {
+		if s.Name == "rt" {
+			rtSlot = s
+			break
+		}
+	}
+	markerInstr := "    MV W7, #42"
+	markerBytes, err := AssembleSource(markerInstr)
+	if err != nil {
+		t.Fatalf("assemble marker: %v", err)
+	}
+	words := rtSlot.Size() / WordSize
+	rtFull := markerInstr + "\n" + repeatInstr("    MV W0, #0", words-1)
+
+	_, bin, err := Compose(map[string]string{
+		"rt_header": header,
+		"rt":        rtFull,
+	})
+	if err != nil {
+		t.Fatalf("Compose with exact-fit rt failed: %v", err)
+	}
+	got := bin[rtSlot.Start : rtSlot.Start+WordSize]
+	if !bytes.Equal(got, markerBytes) {
+		t.Fatalf("rt marker at 0x%04X = % X, want % X", rtSlot.Start, got, markerBytes)
+	}
+}
+
+func TestComposeCrossSlotLabel(t *testing.T) {
+	header := readRepoFile(t, "rt/rt_header.asm")
+	// echo and stubs reference rt_strlen defined in the rt slot.
+	components := map[string]string{
+		"rt_header": header,
+		"rt":        "rt_strlen:\n    MV W0, #0\n    JMPR W8\n",
+		"stubs":     repeatInstr("    MV W0, #0", len(UtilTableUtilities)) + "    JUMP rt_strlen\n",
+		"echo":      "    JUMP rt_strlen\n",
+	}
+
+	_, bin, err := Compose(components)
+	if err != nil {
+		t.Fatalf("Compose with cross-slot labels failed: %v", err)
+	}
+	if len(bin) != ComposedImageSize {
+		t.Fatalf("composed binary size = %d, want %d", len(bin), ComposedImageSize)
+	}
+	if err := VerifyUtilTable(bin); err != nil {
+		t.Fatalf("VerifyUtilTable failed: %v", err)
+	}
+}
+
+func TestComposeStandaloneCrossSlotLabel(t *testing.T) {
+	header := readRepoFile(t, "rt/rt_header.asm")
+	body := "    JUMP _start\n"
+	if _, _, err := ComposeStandalone(header, body); err != nil {
+		t.Fatalf("ComposeStandalone with header label reference failed: %v", err)
+	}
+}
+
+func TestComposeStandaloneDuplicateLabel(t *testing.T) {
+	header := readRepoFile(t, "rt/rt_header.asm")
+	body := "_start:\n    MV W9, #0\n    JMPR W8\n"
+	_, _, err := ComposeStandalone(header, body)
+	if err == nil {
+		t.Fatal("expected duplicate label error, got nil")
+	}
+	msg := err.Error()
+	for _, want := range []string{"_start", "rt_header", "standalone"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("duplicate label error %q does not contain %q", msg, want)
+		}
+	}
+}
+
+func TestComposeDuplicateLabelAcrossSlots(t *testing.T) {
+	header := readRepoFile(t, "rt/rt_header.asm")
+	_, _, err := Compose(map[string]string{
+		"rt_header": header,
+		"echo":      "loop:\n    JUMP loop\n",
+		"wc":        "loop:\n    JUMP loop\n",
+	})
+	if err == nil {
+		t.Fatal("expected duplicate label error, got nil")
+	}
+	msg := err.Error()
+	for _, want := range []string{"loop", "echo", "wc"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("duplicate label error %q does not contain %q", msg, want)
+		}
+	}
+}

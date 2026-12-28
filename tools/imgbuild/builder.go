@@ -3,6 +3,7 @@
 package imgbuild
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"fmt"
@@ -97,9 +98,37 @@ func VerifyHeader(headerSrc string) error {
 	return nil
 }
 
+// measureComponent parses src without resolving cross-slot labels, returning
+// its assembled byte size (len(instrs) * WordSize) and the labels it defines.
+func measureComponent(name, src string) (int, []string, error) {
+	instrs, err := assembler.LoadAssemblyFromReader(strings.NewReader(src))
+	if err != nil {
+		return 0, nil, fmt.Errorf("parse component %q: %w", name, err)
+	}
+	var labels []string
+	scanner := bufio.NewScanner(strings.NewReader(src))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if idx := strings.Index(line, ";"); idx != -1 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		if strings.HasSuffix(line, ":") {
+			labels = append(labels, line[:len(line)-1])
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, nil, fmt.Errorf("scan component %q: %w", name, err)
+	}
+	return len(instrs) * WordSize, labels, nil
+}
+
 // Compose builds a single aggregate assembly source from the given slot sources,
 // enforces slot boundaries, invokes the assembler once, and zero-pads the binary
 // to ComposedImageSize (32768 bytes).
+//
+// Because all slots share one assembler invocation, local labels must be unique
+// across the entire image (convention: prefix labels with the component name,
+// e.g. echo_loop, wc_loop).
 func Compose(components map[string]string) (string, []byte, error) {
 	headerSrc, ok := components["rt_header"]
 	if !ok {
@@ -111,6 +140,8 @@ func Compose(components map[string]string) (string, []byte, error) {
 
 	var agg strings.Builder
 	cursor := 0
+	labelOwners := make(map[string]string)
+	slotSizes := make(map[string]int, len(DefaultSlots))
 
 	for _, slot := range DefaultSlots {
 		if cursor > slot.Start {
@@ -131,31 +162,36 @@ func Compose(components map[string]string) (string, []byte, error) {
 			continue
 		}
 
-		compBin, err := AssembleSource(src)
+		compSize, labels, err := measureComponent(slot.Name, src)
 		if err != nil {
-			return "", nil, fmt.Errorf("assemble component %q: %w", slot.Name, err)
+			return "", nil, err
 		}
-		if len(compBin)%WordSize != 0 {
-			return "", nil, fmt.Errorf("component %q size %d is not a multiple of %d",
-				slot.Name, len(compBin), WordSize)
+		for _, label := range labels {
+			if prev, exists := labelOwners[label]; exists {
+				return "", nil, fmt.Errorf("duplicate label %q collides between slots %q and %q (use a component prefix such as %s_%s)",
+					label, prev, slot.Name, slot.Name, label)
+			}
+			labelOwners[label] = slot.Name
 		}
-		if len(compBin) > slot.Size() {
+		if compSize > slot.Size() {
 			return "", nil, fmt.Errorf("component %q overflows slot by %d bytes (%d > %d)",
-				slot.Name, len(compBin)-slot.Size(), len(compBin), slot.Size())
+				slot.Name, compSize-slot.Size(), compSize, slot.Size())
 		}
 		if slot.Name == "stubs" {
-			if err := checkStubsTableReservation(compBin); err != nil {
-				return "", nil, err
+			tableBytes := len(UtilTableUtilities) * WordSize
+			if compSize < tableBytes {
+				return "", nil, fmt.Errorf("stubs size %d bytes is smaller than %d-byte util_table", compSize, tableBytes)
 			}
 		}
+		slotSizes[slot.Name] = compSize
 
 		fmt.Fprintf(&agg, "; ---- slot: %s (0x%04X..0x%04X, %d/%d bytes) ----\n",
-			slot.Name, slot.Start, slot.End, len(compBin), slot.Size())
+			slot.Name, slot.Start, slot.End, compSize, slot.Size())
 		agg.WriteString(src)
 		if !strings.HasSuffix(src, "\n") {
 			agg.WriteByte('\n')
 		}
-		cursor += len(compBin)
+		cursor += compSize
 	}
 
 	aggregateAsm := agg.String()
@@ -175,6 +211,11 @@ func Compose(components map[string]string) (string, []byte, error) {
 	padded := make([]byte, ComposedImageSize)
 	copy(padded, bin)
 
+	if stubsSize, ok := slotSizes["stubs"]; ok {
+		if err := checkStubsTableReservation(padded[UtilTableAddr : UtilTableAddr+stubsSize]); err != nil {
+			return "", nil, err
+		}
+	}
 	if err := patchAndVerifyUtilTable(padded); err != nil {
 		return "", nil, err
 	}
@@ -258,16 +299,25 @@ func ComposeStandalone(headerSrc, bodySrc string) (string, []byte, error) {
 	if err := VerifyHeader(headerSrc); err != nil {
 		return "", nil, err
 	}
-	bodyBin, err := AssembleSource(bodySrc)
+	_, headerLabels, err := measureComponent("rt_header", headerSrc)
 	if err != nil {
-		return "", nil, fmt.Errorf("assemble standalone body: %w", err)
+		return "", nil, err
 	}
-	if len(bodyBin)%WordSize != 0 {
-		return "", nil, fmt.Errorf("standalone body size %d is not a multiple of %d", len(bodyBin), WordSize)
+	headerSet := make(map[string]struct{}, len(headerLabels))
+	for _, l := range headerLabels {
+		headerSet[l] = struct{}{}
 	}
-
+	bodySize, bodyLabels, err := measureComponent("standalone", bodySrc)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, l := range bodyLabels {
+		if _, exists := headerSet[l]; exists {
+			return "", nil, fmt.Errorf("duplicate label %q collides between slots %q and %q", l, "rt_header", "standalone")
+		}
+	}
 	const wrapperBytes = 2 * WordSize
-	trampolineAddr := StartByteOffset + wrapperBytes + len(bodyBin)
+	trampolineAddr := StartByteOffset + wrapperBytes + bodySize
 	if trampolineAddr > 0x7FFF {
 		return "", nil, fmt.Errorf("standalone trampoline address 0x%04X exceeds 16-bit MV immediate", trampolineAddr)
 	}

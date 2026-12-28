@@ -23,6 +23,37 @@ go run ./tools/cmd/imgbuild -smoke -out-asm build/smoke.asm -out-bin build/smoke
 go run ./tools/cmd/runner -image build/smoke.bin
 ```
 
+### Real component build (per-slot flags)
+
+`imgbuild` defaults `-header` to `rt/rt_header.asm` and `-rt` to `rt/rt.asm`. Supply individual slot sources with the per-slot flags (`-shell`, `-stubs`, `-true`, `-false`, `-pid`, `-echo`, `-wc`, `-tokenizer`, `-dispatch`). Any omitted slot stays zero-padded (unless `-smoke` is passed):
+
+```sh
+go run ./tools/cmd/imgbuild \
+  -header rt/rt_header.asm \
+  -rt rt/rt.asm \
+  -shell shell/shell_loop.asm \
+  -stubs stubs/stubs.asm \
+  -true utils/true.asm \
+  -false utils/false.asm \
+  -pid utils/pid.asm \
+  -echo utils/echo.asm \
+  -wc utils/wc.asm \
+  -tokenizer shell/shell_tokenizer.asm \
+  -dispatch shell/shell_dispatch.asm \
+  -out-asm build/zesh.asm \
+  -out-bin build/zesh.bin
+
+# Run until PID 0 exits (defaults -exits to 0 when -root-pid >= 0;
+# exits non-zero if -max-instructions times out)
+go run ./tools/cmd/runner -image build/zesh.bin -root-pid 0
+```
+
+### Local label naming convention
+
+All slots are concatenated into a single aggregate `.asm` and assembled in one `RunAssembler` pass so cross-slot calls (for example, `echo` calling `JUMP rt_strlen`) resolve directly. To avoid collisions, prefix every local label with its component name (for example, `echo_loop`, `wc_loop`, `shell_main`). If two slots define the same label, `imgbuild` fails naming both colliding slots.
+
+### Standalone utility wrapper
+
 To wrap a standalone utility with the build-time entry wrapper and exit trampoline:
 
 ```sh
