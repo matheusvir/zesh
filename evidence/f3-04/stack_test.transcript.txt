@@ -1,0 +1,47 @@
+F3-04 / frozen stack discipline acceptance run
+Date: 2026-12-08
+Machine: zepa-machine @ e8fd79859c5766c33664bf408f8a86982abdf126
+Revision check: `$ git -C zepa-machine rev-parse HEAD` -> e8fd79859c5766c33664bf408f8a86982abdf126
+Harness: legacy TUI (`go run -tags kernel . 2GB 128`), fresh session
+
+Working directories and build:
+  ZESH root: /home/joaopereira/projetoSO/zesh
+  Machine:   /home/joaopereira/projetoSO/zesh/zepa-machine
+  $ tools/rt_link.sh rt/stack_test.asm
+  /home/joaopereira/projetoSO/zesh/build/stack_test.asm
+
+TUI commands from zepa-machine/:
+  cmd> b 300
+  Breakpoint reached at pc=300 after 1613892 instructions
+  Cycles used: 2170970
+  cmd> input ../build/stack_test.asm
+  input sent (584 bytes)
+  cmd> b 4036
+  Breakpoint reached at pc=4036 after 215389 instructions
+  Cycles used: 291594
+
+Observed at the exit-handler breakpoint:
+  Process table reported running_pid = 0 (PID 0).
+  The TUI reached high kernel alias 0xC0000FC4; no fault was observed.
+  The kernel register panel showed W2 = 10 at PC 4036 (0x0FC4).
+  In the pinned kernel's exit handler, the instruction at 4032 stores W2
+  into the current PCB's W9 before the next instruction at 4036. The PCB
+  status written was therefore 10. The TUI process-table panel displayed
+  no PCB row at this stop, so no independent raw PCB read is claimed.
+  EPC = 292 (0x0124), one word after the successful SYSCALL #2 at
+  instruction index 72 (byte address 288).
+
+In-guest assertions passed (exit 10):
+  - Local SP initialization and SP == 0x7FFC.
+  - First push pre-decremented SP to 0x7FF8 and stored 0x1234 there.
+  - Pop recovered 0x1234 and restored SP to 0x7FFC.
+  - Boundary push from SP 0x7804 used the last valid word at 0x7800;
+    pop recovered 0x5678 and restored SP to 0x7804.
+  - SP was reset to 0x7FFC before the nested-call case.
+  - outer spilled its incoming W8 at 0x7FF8; inner returned W9 = 7;
+    outer restored W8 and returned to the expected caller link.
+  - The caller verified W8, W9 = 7, and final SP = 0x7FFC.
+  - No store targets 0x7FFC..0x7FFF; no push crosses below 0x7800.
+
+Mirror: not used. The in-guest assertions and observed exit status are the
+primary evidence. No mirror content or length is claimed.
