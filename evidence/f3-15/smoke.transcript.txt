@@ -1,0 +1,16 @@
+F3-15 smoke transcript: synthetic slot composition and headless runner verification.
+
+Machine: zepa-machine @ fd552f6 (`git -C zepa-machine rev-parse HEAD`)
+Harness: headless runner (`tools/cmd/runner`, contracts.md 9.6)
+
+Commands (run from zesh root):
+  go build ./...
+  go run ./tools/cmd/imgbuild -smoke -out-asm build/smoke.asm -out-bin build/smoke.bin
+  go run ./tools/cmd/runner -image build/smoke.bin
+
+Observed:
+  wrote build/smoke.asm (58592 bytes) and build/smoke.bin (32768 bytes)
+  boot_instructions=1613937 run_instructions=858667 timed_out=false
+  exit pid=0 status=10 saved_pc=0x000000E0 instruction=858667
+
+Skipped checks: none.
