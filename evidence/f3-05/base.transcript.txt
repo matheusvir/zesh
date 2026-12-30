@@ -1,0 +1,48 @@
+F3-05 base transcript: tokenizer on "echo hello world", with argv dump.
+
+Record of one TUI run; observed values are copied from the TUI panes.
+Source: shell/shell_tokenizer_test.asm + io/stubs.asm + shell/shell_tokenizer.asm
+Image: build/base.asm (imgbuild, see README.md)
+Machine: zepa-machine @ fd552f6, built with `go build -tags kernel`, started as
+  `<binary> 2GB 128` from the zepa-machine directory, fresh tmux session.
+Harness: legacy TUI.
+
+The Memory pane only shows the 15 words around the PC, so the argv window is
+read through W0: each breakpoint is the instruction after an `LDD W0, #addr` in
+the test's window check.
+
+Commands and observed stops:
+  b 480                      after 1613937 instructions (boot complete)
+  input ../build/base.asm    input sent (14336 bytes)
+  b 384                      after 536726 instructions
+  b 400                      after 4 instructions
+  b 416                      after 4 instructions
+  b 432                      after 4 instructions
+  b 552                      after 30 instructions
+  b 580                      after 7 instructions
+  b 608                      after 7 instructions
+  b 636                      after 7 instructions
+  b 4248                     after 213 instructions
+
+Observed W0 (Registers pane):
+  PC   Address  W0          Meaning
+  384  0x004    0x00000003  argc = 3
+  400  0x008    0x00000048  argv[0] = 0x048
+  416  0x00C    0x0000004D  argv[1] = 0x04D
+  432  0x010    0x00000053  argv[2] = 0x053
+  552  0x048    0x6F686365  "echo"
+  580  0x04C    0x6C656800  NUL "hel"
+  608  0x050    0x77006F6C  "lo" NUL "w"
+  636  0x054    0x646C726F  "orld"
+Words are little-endian. The NUL after "world" is at 0x058; the in-guest check
+compares it with the rest of the window up to 0x0CB.
+
+Process table at b 4248: PID 0, flags M..R, saved W9 = 13, saved PC = 928.
+
+Headless runner, same image:
+  exit pid=0 status=13 saved_pc=0x000003A0 instruction=859808
+
+Skipped checks: none.
+
+Conclusion: exit 13 (3 tokens + 10); argv points to NUL-terminated echo, hello
+and world.

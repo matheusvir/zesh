@@ -1,0 +1,54 @@
+F3-05 cases transcript: six tokenizer cases, one TUI session each.
+
+Observed values are copied from the TUI panes.
+Source: shell/shell_tokenizer_<run>_test.asm + io/stubs.asm + shell/shell_tokenizer.asm
+Image: build/<run>.asm (imgbuild, see README.md)
+Machine: zepa-machine @ fd552f6, built with `go build -tags kernel`, started as
+  `<binary> 2GB 128` from the zepa-machine directory, fresh tmux session.
+Harness: legacy TUI, then the headless runner on the same image.
+
+Commands, for each run:
+  b 480
+  input ../build/<run>.asm
+  b 4248
+
+In every session `b 480` stopped after 1613937 instructions and the image was
+14336 bytes ("input sent (14336 bytes)").
+
+spaces
+  Breakpoint reached at pc=4248 after 537627 instructions
+  Process table: PID 0, flags M..R, saved W9 = 12, saved PC = 632
+  Runner: exit pid=0 status=12 saved_pc=0x00000278 instruction=860433
+  Result: two tokens; same packed window as `wc file.txt`.
+
+empty
+  Breakpoint reached at pc=4248 after 536557 instructions
+  Process table: PID 0, flags M..R, saved W9 = 10, saved PC = 424
+  Runner: exit pid=0 status=10 saved_pc=0x000001A8 instruction=859363
+  Result: zero tokens, no fault; the next call returned EOF.
+
+line128
+  Breakpoint reached at pc=4248 after 543981 instructions
+  Process table: PID 0, flags M..R, saved W9 = 12, saved PC = 624
+  Runner: exit pid=0 status=12 saved_pc=0x00000270 instruction=866787
+  Result: argv[1] cut to 122 bytes, NUL at 0x0C7, 0x0C8 untouched.
+
+token128
+  Breakpoint reached at pc=4248 after 544030 instructions
+  Process table: PID 0, flags M..R, saved W9 = 11, saved PC = 524
+  Runner: exit pid=0 status=11 saved_pc=0x0000020C instruction=866836
+  Result: token cut to 127 bytes, NUL at 0x0C7, 0x0C8 untouched.
+
+line200
+  Breakpoint reached at pc=4248 after 546221 instructions
+  Process table: PID 0, flags M..R, saved W9 = 12, saved PC = 788
+  Runner: exit pid=0 status=12 saved_pc=0x00000314 instruction=869027
+  Result: truncated like line128; the rest was drained and the next call returned `ls`.
+
+maxargs
+  Breakpoint reached at pc=4248 after 538271 instructions
+  Process table: PID 0, flags M..R, saved W9 = 26, saved PC = 848
+  Runner: exit pid=0 status=26 saved_pc=0x00000350 instruction=861077
+  Result: 16 of 18 tokens kept, nothing stored after argv[15].
+
+Skipped checks: none.
