@@ -1,0 +1,37 @@
+F3-04 / 32-bit constant-materialization acceptance run
+Date: 2026-12-08
+Machine: zepa-machine @ e8fd79859c5766c33664bf408f8a86982abdf126
+Revision check: `$ git -C zepa-machine rev-parse HEAD` -> e8fd79859c5766c33664bf408f8a86982abdf126
+Harness: legacy TUI (`go run -tags kernel . 2GB 128`), fresh session
+
+Build/link from the zesh root:
+  $ tools/rt_link.sh rt/const_test.asm
+  /home/joaopereira/projetoSO/zesh/build/const_test.asm
+
+TUI commands from zepa-machine/:
+  cmd> b 300
+  Breakpoint reached at pc=300 after 1613892 instructions
+  Cycles used: 2170970
+  cmd> input ../build/const_test.asm
+  input sent (1688 bytes)
+  cmd> b 4036
+  Breakpoint reached at pc=4036 after 216268 instructions
+  Cycles used: 293578
+
+Observed PCB at the exit breakpoint:
+  PID 0; W8 = 10; W9 = 10; saved PC/EPC = 1416 (0x0588).
+  The successful `SYSCALL #2` is instruction index 353; the next
+  instruction address is 1416, matching the saved PC.
+  Breakpoint address reached: 0xC0000FC4 (high kernel alias).
+  Fault: none; the kernel reached the exit breakpoint.
+
+In-guest assertions passed (exit 10) for all 13 vectors:
+  0x00000000, 0x00000001, 0x00007FFF, 0x00008000, 0x00010000,
+  0x7FFFFFFF, 0x80000000, 0x12345678, 0x0000FFFF, 0x80000001,
+  0xFFFF0000, 0xFFFFFFFF, 0xDEADBEEF.
+Expected bytes were written independently with literal bytes and STRB.
+
+Mirror length: not measured. Mirror was not used because syscall 7 is not
+dispatched at this pin and the legacy TUI has no arbitrary raw-memory dump.
+The in-guest byte comparisons and exit status are primary; no mirror contents
+or memory dump are claimed.
