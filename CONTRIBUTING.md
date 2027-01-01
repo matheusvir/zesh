@@ -35,7 +35,7 @@ and integrate work across fronts.
 
 ## 2. Repository structure
 
-Target layout — directories appear as their issues land (`io/`, `shell/`, and `utils/` do not exist yet).
+Target layout — directories appear as their issues land.
 
 | Path | Content |
 |---|---|
